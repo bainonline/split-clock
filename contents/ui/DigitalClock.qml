@@ -23,7 +23,9 @@ MouseArea {
     objectName: "digital-clock-compactrepresentation"
 
     property string timeFormat
+    property string timeFormatOriginal
     property string timeFormatWithSeconds
+    property string timeFormatWithSecondsOriginal
     property bool splitIfVertical: Plasmoid.configuration.splitIfVertical
     // This is quite convoluted in Qt 6:
     // Qt.formatDate with locale only accepts Locale.FormatType as format type,
@@ -637,18 +639,13 @@ MouseArea {
         const match = regexp.exec(timeFormatString);
 
         const hours = match[1];
-        let delimiter = match[2];
+        const delimiter = match[2];
         const minutes = match[3]
         const seconds = "ss";
         const amPm = "AP";
-        let amPmDelimiter = " ";
+        const amPmDelimiter = " ";
+        const splitDelimiter = "\n";
         const uses24hFormatByDefault = timeFormatString.toLowerCase().indexOf("ap") === -1;
-
-        if (Plasmoid.formFactor === PlasmaCore.Types.Vertical
-            && main.splitIfVertical === true) {
-            delimiter = "\n";
-            amPmDelimiter = "\n";
-        }
 
         // because QLocale is incredibly stupid and does not convert 12h/24h clock format
         // when uppercase H is used for hours, needs to be h or hh, so toLowerCase()
@@ -656,14 +653,29 @@ MouseArea {
 
         let result_sec = result + delimiter + seconds;
 
+        let result_split = hours.toLowerCase() + splitDelimiter + minutes;
+
+        let result_sec_split = result_split + splitDelimiter + seconds;
+
         // add "AM/PM" either if the setting is the default and locale uses it OR if the user unchecked "use 24h format"
         if ((Plasmoid.configuration.use24hFormat === Qt.PartiallyChecked && !uses24hFormatByDefault) || Plasmoid.configuration.use24hFormat === Qt.Unchecked) {
             result += amPmDelimiter + amPm;
             result_sec += amPmDelimiter + amPm;
+            result_split += splitDelimiter + amPm;
+            result_sec_split += splitDelimiter + amPm;            
         }
 
-        timeFormat = result;
-        timeFormatWithSeconds = result_sec;
+        timeFormatOriginal = result;
+        timeFormatWithSecondsOriginal = result_sec;
+
+        if (Plasmoid.formFactor === PlasmaCore.Types.Vertical
+            && main.splitIfVertical === true) {
+            timeFormat = result_split;
+            timeFormatWithSeconds = result_sec_split; 
+        } else {
+            timeFormat = result;
+            timeFormatWithSeconds = result_sec; 
+        }
         setupLabels();
     }
 

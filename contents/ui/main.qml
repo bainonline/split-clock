@@ -74,9 +74,9 @@ PlasmoidItem {
 
         let formattedTime;
         if (showSeconds) {
-            formattedTime = Qt.formatTime(dateTime, compactRepresentationItem.item.timeFormatWithSeconds);
+            formattedTime = Qt.formatTime(dateTime, compactRepresentationItem.timeFormatWithSecondsOriginal);
         } else {
-            formattedTime = Qt.formatTime(dateTime, compactRepresentationItem.item.timeFormat);
+            formattedTime = Qt.formatTime(dateTime, compactRepresentationItem.timeFormatOriginal);
         }
 
         if (dateTime.getDay() !== dataSource.data["Local"]["DateTime"].getDay()) {
