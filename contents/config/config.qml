@@ -5,12 +5,13 @@
     SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 */
 
-import QtQuick 2.0
-import QtQml 2.2
+pragma ComponentBehavior: Bound
 
-import org.kde.plasma.plasmoid 2.0
-import org.kde.plasma.configuration 2.0
-import org.kde.plasma.workspace.calendar 2.0 as PlasmaCalendar
+import QtQuick
+
+import org.kde.plasma.plasmoid
+import org.kde.plasma.configuration
+import org.kde.plasma.workspace.calendar as PlasmaCalendar
 
 ConfigModel {
     id: configModel
@@ -29,23 +30,26 @@ ConfigModel {
         name: i18n("Time Zones")
         icon: "preferences-system-time"
         source: "configTimeZones.qml"
-        includeMargins: false
     }
 
-    property QtObject eventPluginsManager: PlasmaCalendar.EventPluginsManager {
+    readonly property PlasmaCalendar.EventPluginsManager eventPluginsManager: PlasmaCalendar.EventPluginsManager {
         Component.onCompleted: {
             populateEnabledPluginsList(Plasmoid.configuration.enabledCalendarPlugins);
         }
     }
 
-    property Instantiator __eventPlugins: Instantiator {
-        model: eventPluginsManager.model
+    readonly property Instantiator __eventPlugins: Instantiator {
+        model: configModel.eventPluginsManager.model
         delegate: ConfigCategory {
-            name: model.display
-            icon: model.decoration
-            source: model.configUi
-            includeMargins: false
-            visible: Plasmoid.configuration.enabledCalendarPlugins.indexOf(model.pluginId) > -1
+            required property string display
+            required property string decoration
+            required property string configUi
+            required property string pluginId
+
+            name: display
+            icon: decoration
+            source: configUi
+            visible: Plasmoid.configuration.enabledCalendarPlugins.indexOf(pluginId) > -1
         }
 
         onObjectAdded: (index, object) => configModel.appendCategory(object)

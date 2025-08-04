@@ -7,14 +7,16 @@
     SPDX-License-Identifier: GPL-2.0-or-later
 */
 
+pragma ComponentBehavior: Bound
+
 import QtQuick
-import QtQuick.Layouts 1.1
-import QtQuick.Window 2.2
-import org.kde.plasma.plasmoid 2.0
+import QtQuick.Layouts
+
+import org.kde.plasma.plasmoid
 import org.kde.plasma.core as PlasmaCore
-import org.kde.plasma.components 3.0 as Components
-import org.kde.plasma.private.digitalclock 1.0
-import org.kde.kirigami 2.20 as Kirigami
+import org.kde.plasma.components as PlasmaComponents
+import org.kde.plasma.private.digitalclock
+import org.kde.kirigami as Kirigami
 
 MouseArea {
     id: main
@@ -22,15 +24,12 @@ MouseArea {
 
     property string timeFormat
     property string timeFormatWithSeconds
-
-    property bool showLocalTimezone: Plasmoid.configuration.showLocalTimezone
-    property bool showDate: Plasmoid.configuration.showDate
     property bool splitIfVertical: Plasmoid.configuration.splitIfVertical
     // This is quite convoluted in Qt 6:
     // Qt.formatDate with locale only accepts Locale.FormatType as format type,
     // no Qt.DateFormat (ISODate) and no format string.
     // Locale.toString on the other hand only formats a date *with* time...
-    property var dateFormatter: {
+    readonly property var dateFormatter: {
         if (Plasmoid.configuration.dateFormat === "custom") {
             Plasmoid.configuration.customDateFormat; // create a binding dependency on this property.
             return (d) => {
@@ -51,19 +50,15 @@ MouseArea {
         }
     }
 
-    property string lastSelectedTimezone: Plasmoid.configuration.lastSelectedTimezone
-    property int displayTimezoneFormat: Plasmoid.configuration.displayTimezoneFormat
-    property int use24hFormat: Plasmoid.configuration.use24hFormat
-
     property string lastDate: ""
     property int tzOffset
 
-    // This is the index in the list of user selected timezones
+    // This is the index in the list of user selected time zones
     property int tzIndex: 0
 
     // if showing the date and the time in one line or
-    // if the date/timezone cannot be fit with the smallest font to its designated space
-    property bool oneLineMode: {
+    // if the date/time zone cannot be fit with the smallest font to its designated space
+    readonly property bool oneLineMode: {
         if (Plasmoid.configuration.dateDisplayFormat === 1) {
             // BesideTime
             return true;
@@ -73,8 +68,8 @@ MouseArea {
         } else {
             // Adaptive
             return Plasmoid.formFactor === PlasmaCore.Types.Horizontal &&
-                main.height <= 2 * Kirigami.Theme.smallFont.pixelSize &&
-                (main.showDate || timezoneLabel.visible);
+                height <= 2 * Kirigami.Theme.smallFont.pixelSize &&
+                (Plasmoid.configuration.showDate || timeZoneLabel.visible);
         }
     }
 
@@ -82,20 +77,7 @@ MouseArea {
     property int wheelDelta: 0
 
     Accessible.role: Accessible.Button
-    Accessible.onPressAction: main.clicked(null)
-
-    onDateFormatterChanged: {
-        setupLabels();
-    }
-
-    onDisplayTimezoneFormatChanged: { setupLabels(); }
-    onStateChanged: { setupLabels(); }
-
-    onLastSelectedTimezoneChanged: { timeFormatCorrection(Qt.locale().timeFormat(Locale.ShortFormat)) }
-    onShowLocalTimezoneChanged:    { timeFormatCorrection(Qt.locale().timeFormat(Locale.ShortFormat)) }
-    onShowDateChanged:             { timeFormatCorrection(Qt.locale().timeFormat(Locale.ShortFormat)) }
-    onSplitIfVerticalChanged:     { timeFormatCorrection(Qt.locale().timeFormat(Locale.ShortFormat)) }
-    onUse24hFormatChanged:         { timeFormatCorrection(Qt.locale().timeFormat(Locale.ShortFormat)) }
+    Accessible.onPressAction: clicked(null)
 
     Connections {
         target: Plasmoid
@@ -108,30 +90,63 @@ MouseArea {
     Connections {
         target: Plasmoid.configuration
         function onSelectedTimeZonesChanged() {
-            // If the currently selected timezone was removed,
+            // If the currently selected time zone was removed,
             // default to the first one in the list
-            const lastSelectedTimezone = Plasmoid.configuration.lastSelectedTimezone;
-            if (Plasmoid.configuration.selectedTimeZones.indexOf(lastSelectedTimezone) === -1) {
+            if (Plasmoid.configuration.selectedTimeZones.indexOf(Plasmoid.configuration.lastSelectedTimezone) === -1) {
                 Plasmoid.configuration.lastSelectedTimezone = Plasmoid.configuration.selectedTimeZones[0];
             }
 
-            setupLabels();
-            setTimezoneIndex();
+            main.setupLabels();
+            main.setTimeZoneIndex();
+        }
+
+        function onDisplayTimezoneFormatChanged() {
+            main.setupLabels();
+        }
+
+        function onLastSelectedTimezoneChanged() {
+            main.timeFormatCorrection();
+        }
+
+        function onShowLocalTimezoneChanged() {
+            main.timeFormatCorrection();
+        }
+
+        function onShowDateChanged() {
+            main.timeFormatCorrection();
+        }
+
+        function onUse24hFormatChanged() {
+            main.timeFormatCorrection();
+        }
+
+        function onSplitIfVerticalChanged(){ 
+            timeFormatCorrection(Qt.locale().timeFormat(Locale.ShortFormat)) 
         }
     }
 
-    function getCurrentTime() {
-        // get the time for the given timezone from the dataengine
-        var now = dataSource.data[Plasmoid.configuration.lastSelectedTimezone]["DateTime"];
+    function getCurrentTime(): date {
+        const data = dataSource.data[Plasmoid.configuration.lastSelectedTimezone];
+        // The order of signal propagation is unspecified, so we might get
+        // here before the dataSource has updated. Alternatively, a buggy
+        // configuration view might set lastSelectedTimezone to a new time
+        // zone before applying the new list, or it may just be set to
+        // something invalid in the config file.
+        if (data === undefined) {
+            return new Date();
+        }
+
+        // get the time for the given time zone from the dataengine
+        const now = data["DateTime"];
         // get current UTC time
-        var msUTC = now.getTime() + (now.getTimezoneOffset() * 60000);
+        const msUTC = now.getTime() + (now.getTimezoneOffset() * 60000);
         // add the dataengine TZ offset to it
-        var currentTime = new Date(msUTC + (dataSource.data[Plasmoid.configuration.lastSelectedTimezone]["Offset"] * 1000));
+        const currentTime = new Date(msUTC + (data["Offset"] * 1000));
         return currentTime;
     }
 
-    function pointToPixel(pointSize) {
-        var pixelsPerInch = Screen.pixelDensity * 25.4
+    function pointToPixel(pointSize: int): int {
+        const pixelsPerInch = Screen.pixelDensity * 25.4
         return Math.round(pointSize / 72 * pixelsPerInch)
     }
 
@@ -151,15 +166,15 @@ MouseArea {
             PropertyChanges {
                 target: contentItem
 
-                height: timeLabel.height + (main.showDate || timezoneLabel.visible ? 0.8 * timeLabel.height : 0)
-                width: Math.max(timeLabel.width + (main.showDate ? timezoneLabel.paintedWidth : 0),
-                                timezoneLabel.paintedWidth, dateLabel.paintedWidth) + Kirigami.Units.largeSpacing
+                height: timeLabel.height + (Plasmoid.configuration.showDate || timeZoneLabel.visible ? 0.8 * timeLabel.height : 0)
+                width: Math.max(timeLabel.width + (Plasmoid.configuration.showDate ? timeZoneLabel.paintedWidth : 0),
+                                timeZoneLabel.paintedWidth, dateLabel.paintedWidth) + Kirigami.Units.largeSpacing
             }
 
             PropertyChanges {
                 target: labelsGrid
 
-                rows: main.showDate ? 1 : 2
+                rows: Plasmoid.configuration.showDate ? 1 : 2
             }
 
             AnchorChanges {
@@ -172,18 +187,18 @@ MouseArea {
                 target: timeLabel
 
                 height: sizehelper.height
-                width: timeLabel.paintedWidth
+                width: sizehelper.contentWidth
 
                 font.pixelSize: timeLabel.height
             }
 
             PropertyChanges {
-                target: timezoneLabel
+                target: timeZoneLabel
 
-                height: main.showDate ? 0.7 * timeLabel.height : 0.8 * timeLabel.height
-                width: main.showDate ? timezoneLabel.paintedWidth : timeLabel.width
+                height: Plasmoid.configuration.showDate ? 0.7 * timeLabel.height : 0.8 * timeLabel.height
+                width: Plasmoid.configuration.showDate ? timeZoneLabel.paintedWidth : timeLabel.width
 
-                font.pixelSize: timezoneLabel.height
+                font.pixelSize: timeZoneLabel.height
             }
 
             PropertyChanges {
@@ -210,10 +225,10 @@ MouseArea {
                  * The value 0.71 was picked by testing to give the clock the right
                  * size (aligned with tray icons).
                  * Value 0.56 seems to be chosen rather arbitrary as well such that
-                 * the time label is slightly larger than the date or timezone label
+                 * the time label is slightly larger than the date or time zone label
                  * and still fits well into the panel with all the applied margins.
                  */
-                height: Math.min(main.showDate || timezoneLabel.visible ? main.height * 0.56 : main.height * 0.71,
+                height: Math.min(Plasmoid.configuration.showDate || timeZoneLabel.visible ? main.height * 0.56 : main.height * 0.71,
                                  fontHelper.font.pixelSize)
 
                 font.pixelSize: sizehelper.height
@@ -238,7 +253,7 @@ MouseArea {
                 target: contentItem
 
                 height: sizehelper.height
-                width: dateLabel.width + dateLabel.anchors.rightMargin + labelsGrid.width
+                width: (dateLabel.visible ? dateLabel.width + dateLabel.anchors.rightMargin : 0) + labelsGrid.width
             }
 
             AnchorChanges {
@@ -255,7 +270,9 @@ MouseArea {
 
                 font.pixelSize: 1024
                 verticalAlignment: Text.AlignVCenter
-                anchors.rightMargin: labelsGrid.columnSpacing
+                // between date and time; they are styled the same, so
+                // a space is more appropriate than smallSpacing
+                anchors.rightMargin: timeMetrics.advanceWidth(" ")
 
                 fontSizeMode: Text.VerticalFit
             }
@@ -271,16 +288,16 @@ MouseArea {
                 target: timeLabel
 
                 height: sizehelper.height
-                width: timeLabel.paintedWidth
+                width: sizehelper.contentWidth
 
                 fontSizeMode: Text.VerticalFit
             }
 
             PropertyChanges {
-                target: timezoneLabel
+                target: timeZoneLabel
 
                 height: 0.7 * timeLabel.height
-                width: timezoneLabel.paintedWidth
+                width: timeZoneLabel.paintedWidth
 
                 fontSizeMode: Text.VerticalFit
                 horizontalAlignment: Text.AlignHCenter
@@ -311,7 +328,7 @@ MouseArea {
             PropertyChanges {
                 target: contentItem
 
-                height: main.showDate ? labelsGrid.height + dateLabel.contentHeight : labelsGrid.height
+                height: Plasmoid.configuration.showDate ? labelsGrid.height + dateLabel.contentHeight : labelsGrid.height
                 width: main.width
             }
 
@@ -328,11 +345,11 @@ MouseArea {
                 width: main.width
 
                 font.pixelSize: Math.min(timeLabel.height, fontHelper.font.pixelSize)
-                fontSizeMode: Text.VerticalFit
+                fontSizeMode: Text.Fit
             }
 
             PropertyChanges {
-                target: timezoneLabel
+                target: timeZoneLabel
 
                 height: Math.max(0.7 * timeLabel.height, minimumPixelSize)
                 width: main.width
@@ -410,7 +427,7 @@ MouseArea {
             }
 
             PropertyChanges {
-                target: timezoneLabel
+                target: timeZoneLabel
 
                 height: 0.7 * timeLabel.height
                 width: main.width
@@ -443,12 +460,12 @@ MouseArea {
                 target: sizehelper
 
                 height: {
-                    if (main.showDate) {
-                        if (timezoneLabel.visible) {
+                    if (Plasmoid.configuration.showDate) {
+                        if (timeZoneLabel.visible) {
                             return 0.4 * main.height
                         }
                         return 0.56 * main.height
-                    } else if (timezoneLabel.visible) {
+                    } else if (timeZoneLabel.visible) {
                         return 0.59 * main.height
                     }
                     return main.height
@@ -469,7 +486,7 @@ MouseArea {
         }
 
         var delta = (wheel.inverted ? -1 : 1) * (wheel.angleDelta.y ? wheel.angleDelta.y : wheel.angleDelta.x);
-        var newIndex = main.tzIndex;
+        var newIndex = tzIndex;
         wheelDelta += delta;
         // magic number 120 for common "one click"
         // See: https://doc.qt.io/qt-5/qml-qtquick-wheelevent.html#angleDelta-prop
@@ -488,9 +505,9 @@ MouseArea {
             newIndex = Plasmoid.configuration.selectedTimeZones.length - 1;
         }
 
-        if (newIndex !== main.tzIndex) {
+        if (newIndex !== tzIndex) {
             Plasmoid.configuration.lastSelectedTimezone = Plasmoid.configuration.selectedTimeZones[newIndex];
-            main.tzIndex = newIndex;
+            tzIndex = newIndex;
 
             dataSource.dataChanged();
             setupLabels();
@@ -513,18 +530,19 @@ MouseArea {
             verticalItemAlignment: Grid.AlignVCenter
 
             flow: Grid.TopToBottom
+            // between time and timezone; timezone is styled differently, so
+            // smallSpacing is more appropriate than a space
             columnSpacing: Kirigami.Units.smallSpacing
 
-            Components.Label  {
+            PlasmaComponents.Label  {
                 id: timeLabel
 
                 font {
                     family: fontHelper.font.family
                     weight: fontHelper.font.weight
                     italic: fontHelper.font.italic
+                    features: { "tnum": 1 }
                     pixelSize: 1024
-                    pointSize: -1 // Because we're setting the pixel size instead
-                                  // TODO: remove once this label is ported to PC3
                 }
                 minimumPixelSize: 1
 
@@ -535,14 +553,12 @@ MouseArea {
                 horizontalAlignment: Text.AlignHCenter
             }
 
-            Components.Label {
-                id: timezoneLabel
+            PlasmaComponents.Label {
+                id: timeZoneLabel
 
                 font.weight: timeLabel.font.weight
                 font.italic: timeLabel.font.italic
                 font.pixelSize: 1024
-                font.pointSize: -1 // Because we're setting the pixel size instead
-                                   // TODO: remove once this label is ported to PC3
                 minimumPixelSize: 1
 
                 visible: text.length > 0
@@ -552,17 +568,15 @@ MouseArea {
             }
         }
 
-        Components.Label {
+        PlasmaComponents.Label {
             id: dateLabel
 
-            visible: main.showDate
+            visible: Plasmoid.configuration.showDate
 
             font.family: timeLabel.font.family
             font.weight: timeLabel.font.weight
             font.italic: timeLabel.font.italic
             font.pixelSize: 1024
-            font.pointSize: -1 // Because we're setting the pixel size instead
-                               // TODO: remove once this label is ported to PC3
             minimumPixelSize: 1
 
             horizontalAlignment: Text.AlignHCenter
@@ -575,7 +589,7 @@ MouseArea {
      *
      */
 
-    Components.Label {
+    PlasmaComponents.Label {
         id: sizehelper
 
         font.family: timeLabel.font.family
@@ -588,7 +602,7 @@ MouseArea {
     }
 
     // To measure Label.height for maximum-sized font in VerticalFit mode
-    Components.Label {
+    PlasmaComponents.Label {
         id: fontHelper
 
         height: 1024
@@ -597,7 +611,6 @@ MouseArea {
         font.weight: Plasmoid.configuration.autoFontAndSize ? Kirigami.Theme.defaultFont.weight : Plasmoid.configuration.fontWeight
         font.italic: Plasmoid.configuration.autoFontAndSize ? Kirigami.Theme.defaultFont.italic : Plasmoid.configuration.italicText
         font.pixelSize: Plasmoid.configuration.autoFontAndSize ? 3 * Kirigami.Theme.defaultFont.pixelSize : pointToPixel(Plasmoid.configuration.fontSize)
-        font.pointSize: -1
         fontSizeMode: Text.VerticalFit
 
         visible: false
@@ -613,13 +626,13 @@ MouseArea {
     }
 
     // Qt's QLocale does not offer any modular time creating like Klocale did
-    // eg. no "gimme time with seconds" or "gimme time without seconds and with timezone".
+    // eg. no "gimme time with seconds" or "gimme time without seconds and with time zone".
     // QLocale supports only two formats - Long and Short. Long is unusable in many situations
     // and Short does not provide seconds. So if seconds are enabled, we need to add it here.
     //
     // What happens here is that it looks for the delimiter between "h" and "m", takes it
     // and appends it after "mm" and then appends "ss" for the seconds.
-    function timeFormatCorrection(timeFormatString) {
+    function timeFormatCorrection(timeFormatString = Qt.locale().timeFormat(Locale.ShortFormat)) {
         const regexp = /(hh*)(.+)(mm)/i
         const match = regexp.exec(timeFormatString);
 
@@ -644,45 +657,61 @@ MouseArea {
         let result_sec = result + delimiter + seconds;
 
         // add "AM/PM" either if the setting is the default and locale uses it OR if the user unchecked "use 24h format"
-        if ((main.use24hFormat == Qt.PartiallyChecked && !uses24hFormatByDefault) || main.use24hFormat == Qt.Unchecked) {
+        if ((Plasmoid.configuration.use24hFormat === Qt.PartiallyChecked && !uses24hFormatByDefault) || Plasmoid.configuration.use24hFormat === Qt.Unchecked) {
             result += amPmDelimiter + amPm;
             result_sec += amPmDelimiter + amPm;
         }
 
-        main.timeFormat = result;
-        main.timeFormatWithSeconds = result_sec;
+        timeFormat = result;
+        timeFormatWithSeconds = result_sec;
         setupLabels();
     }
 
     function setupLabels() {
-        const showTimezone = main.showLocalTimezone || (Plasmoid.configuration.lastSelectedTimezone !== "Local"
-                                                        && dataSource.data["Local"]["Timezone City"] !== dataSource.data[Plasmoid.configuration.lastSelectedTimezone]["Timezone City"]);
+        const lastSelectedData = dataSource.data[Plasmoid.configuration.lastSelectedTimezone];
+        const localData = dataSource.data["Local"];
+        // The order of signal propagation is unspecified, so we might get
+        // here before the dataSource has updated. Alternatively, a buggy
+        // configuration view might set lastSelectedTimezone to a new time
+        // zone before applying the new list, or it may just be set to
+        // something invalid in the config file.
+        if (lastSelectedData === undefined || localData === undefined) {
+            return;
+        }
+
+        const showTimezone = Plasmoid.configuration.showLocalTimezone
+            || (Plasmoid.configuration.lastSelectedTimezone !== "Local"
+                && lastSelectedData["Timezone City"] !== localData["Timezone City"]);
 
         let timezoneString = "";
 
         if (showTimezone) {
-            // format timezone as tz code, city or UTC offset
-            if (displayTimezoneFormat === 0) {
-                timezoneString = dataSource.data[lastSelectedTimezone]["Timezone Abbreviation"]
-            } else if (displayTimezoneFormat === 1) {
-                timezoneString = TimezonesI18n.i18nCity(dataSource.data[lastSelectedTimezone]["Timezone"]);
-            } else if (displayTimezoneFormat === 2) {
-                const lastOffset = dataSource.data[lastSelectedTimezone]["Offset"];
+            // format time zone as tz code, city or UTC offset
+            switch (Plasmoid.configuration.displayTimezoneFormat) {
+            case 0: // Code
+                timezoneString = lastSelectedData["Timezone Abbreviation"]
+                break;
+            case 1: // City
+                timezoneString = TimeZonesI18n.i18nCity(lastSelectedData["Timezone"]);
+                break;
+            case 2: // Offset from UTC time
+                const lastOffset = lastSelectedData["Offset"];
                 const symbol = lastOffset > 0 ? '+' : '';
                 const hours = Math.floor(lastOffset / 3600);
                 const minutes = Math.floor(lastOffset % 3600 / 60);
 
                 timezoneString = "UTC" + symbol + hours.toString().padStart(2, '0') + ":" + minutes.toString().padStart(2, '0');
+                break;
             }
-
-            timezoneLabel.text = (main.showDate || main.oneLineMode) && Plasmoid.formFactor === PlasmaCore.Types.Horizontal ? "(" + timezoneString + ")" : timezoneString;
-        } else {
-            // this clears the label and that makes it hidden
-            timezoneLabel.text = timezoneString;
+            if ((Plasmoid.configuration.showDate || oneLineMode) && Plasmoid.formFactor === PlasmaCore.Types.Horizontal) {
+                timezoneString = `(${timezoneString})`;
+            }
         }
+        // an empty string clears the label and that makes it hidden
+        timeZoneLabel.text = timezoneString;
 
-        if (main.showDate) {
-            dateLabel.text = main.dateFormatter(main.getCurrentTime());
+        if (Plasmoid.configuration.showDate) {
+            dateLabel.text = dateFormatter(getCurrentTime());
         } else {
             // clear it so it doesn't take space in the layout
             dateLabel.text = "";
@@ -699,7 +728,7 @@ MouseArea {
             }
         }
         // replace all placeholders with the widest number (two digits)
-        const format = main.timeFormat.replace(/(h+|m+|s+)/g, "" + maximumWidthNumber + maximumWidthNumber); // make sure maximumWidthNumber is formatted as string
+        const format = (Plasmoid.configuration.showSeconds === 2 ? main.timeFormatWithSeconds : main.timeFormat).replace(/(h+|m+|s+)/g, "" + maximumWidthNumber + maximumWidthNumber); // make sure maximumWidthNumber is formatted as string
         // build the time string twice, once with an AM time and once with a PM time
         const date = new Date(2000, 0, 1, 1, 0, 0);
         const timeAm = Qt.formatTime(date, format);
@@ -719,45 +748,59 @@ MouseArea {
     function dateTimeChanged() {
         let doCorrections = false;
 
-        if (main.showDate) {
+        if (Plasmoid.configuration.showDate) {
             // If the date has changed, force size recalculation, because the day name
             // or the month name can now be longer/shorter, so we need to adjust applet size
-            const currentDate = Qt.formatDateTime(main.getCurrentTime(), "yyyy-MM-dd");
-            if (main.lastDate !== currentDate) {
+            const currentDate = Qt.formatDateTime(getCurrentTime(), "yyyy-MM-dd");
+            if (lastDate !== currentDate) {
                 doCorrections = true;
-                main.lastDate = currentDate
+                lastDate = currentDate
             }
         }
 
-        const currentTZOffset = dataSource.data["Local"]["Offset"] / 60;
-        if (currentTZOffset !== tzOffset) {
+        const currentTimeZoneOffset = dataSource.data["Local"]["Offset"] / 60;
+        if (currentTimeZoneOffset !== tzOffset) {
             doCorrections = true;
-            tzOffset = currentTZOffset;
+            tzOffset = currentTimeZoneOffset;
             Date.timeZoneUpdated(); // inform the QML JS engine about TZ change
         }
 
         if (doCorrections) {
-            timeFormatCorrection(Qt.locale().timeFormat(Locale.ShortFormat));
+            timeFormatCorrection();
         }
     }
 
-    function setTimezoneIndex() {
-        main.tzIndex = Plasmoid.configuration.selectedTimeZones.indexOf(Plasmoid.configuration.lastSelectedTimezone);
+    function setTimeZoneIndex() {
+        tzIndex = Plasmoid.configuration.selectedTimeZones.indexOf(Plasmoid.configuration.lastSelectedTimezone);
     }
 
     Component.onCompleted: {
-        // Sort the timezones according to their offset
+        // Sort the time zones according to their offset
         // Calling sort() directly on Plasmoid.configuration.selectedTimeZones
         // has no effect, so sort a copy and then assign the copy to it
-        const sortedTimeZones = Plasmoid.configuration.selectedTimeZones;
-        const byOffset = (a, b) => dataSource.data[a]["Offset"] - dataSource.data[b]["Offset"];
+        const byOffset = (a, b) => a.offset - b.offset;
+        const sortedTimeZones = Plasmoid.configuration.selectedTimeZones
+            .map(timeZone => ({
+                timeZone,
+                // If not found, move it to the bottom by giving it the highest offset as a fallback
+                offset: dataSource.data[timeZone]?.["Offset"] ?? 86400,
+            }));
         sortedTimeZones.sort(byOffset);
-        Plasmoid.configuration.selectedTimeZones = sortedTimeZones;
+        Plasmoid.configuration.selectedTimeZones = sortedTimeZones
+            .map(({ timeZone }) => timeZone);
 
-        setTimezoneIndex();
+        setTimeZoneIndex();
         tzOffset = -(new Date().getTimezoneOffset());
         dateTimeChanged();
-        timeFormatCorrection(Qt.locale().timeFormat(Locale.ShortFormat));
-        dataSource.onDataChanged.connect(dateTimeChanged);
+        timeFormatCorrection();
+
+        dataSource.dataChanged
+            .connect(dateTimeChanged);
+
+        dateFormatterChanged
+            .connect(setupLabels);
+
+        stateChanged
+            .connect(setupLabels);
     }
 }

@@ -4,90 +4,161 @@
 
     SPDX-License-Identifier: GPL-2.0-or-later
 */
-import QtQuick 2.15
-import QtQuick.Layouts 1.1
-import org.kde.plasma.plasmoid 2.0
-import org.kde.plasma.core as PlasmaCore
-import org.kde.plasma.plasma5support 2.0 as P5Support
-import org.kde.plasma.private.digitalclock 1.0
-import org.kde.kquickcontrolsaddons 2.0
-import org.kde.kirigami 2.20 as Kirigami
 
-import org.kde.kcmutils // KCMLauncher
-import org.kde.config // KAuthorized
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import QtQuick.Layouts
+
+import org.kde.plasma.plasmoid
+import org.kde.plasma.core as PlasmaCore
+import org.kde.plasma.plasma5support as P5Support
+import org.kde.plasma.private.digitalclock
+import org.kde.kirigami as Kirigami
+import org.kde.config as KConfig
+import org.kde.kcmutils as KCMUtils
 
 PlasmoidItem {
     id: root
 
     width: Kirigami.Units.gridUnit * 10
     height: Kirigami.Units.gridUnit * 4
-    property string dateFormatString: setDateFormatString()
+
     Plasmoid.backgroundHints: PlasmaCore.Types.ShadowBackground | PlasmaCore.Types.ConfigurableBackground
-    property date tzDate: {
+
+    readonly property string dateFormatString: setDateFormatString()
+
+    readonly property date currentDateTimeInSelectedTimeZone: {
         const data = dataSource.data[Plasmoid.configuration.lastSelectedTimezone];
+        // The order of signal propagation is unspecified, so we might get
+        // here before the dataSource has updated. Alternatively, a buggy
+        // configuration view might set lastSelectedTimezone to a new time
+        // zone before applying the new list, or it may just be set to
+        // something invalid in the config file.
         if (data === undefined) {
             return new Date();
         }
-        // get the time for the given timezone from the dataengine
+        // get the time for the given time zone from the dataengine
         const now = data["DateTime"];
         // get current UTC time
-        const msUTC = now.getTime() + (now.getTimezoneOffset() * 60000);
-        // add the dataengine TZ offset to it
-        return new Date(msUTC + (data["Offset"] * 1000));
+        const nowUtcMilliseconds = now.getTime() + (now.getTimezoneOffset() * 60000);
+        const selectedTimeZoneOffsetMilliseconds = data["Offset"] * 1000;
+        // add the selected time zone's offset to it
+        return new Date(nowUtcMilliseconds + selectedTimeZoneOffsetMilliseconds);
     }
 
-    function initTimezones() {
-        const tz = []
+    function initTimeZones() {
+        const timeZones = [];
         if (Plasmoid.configuration.selectedTimeZones.indexOf("Local") === -1) {
-            tz.push("Local");
+            timeZones.push("Local");
         }
-        root.allTimezones = tz.concat(Plasmoid.configuration.selectedTimeZones);
+        root.allTimeZones = timeZones.concat(Plasmoid.configuration.selectedTimeZones);
     }
 
-    function timeForZone(zone, showSecondsForZone) {
+    function timeForZone(timeZone: string, showSeconds: bool): string {
         if (!compactRepresentationItem) {
             return "";
         }
 
-        // get the time for the given timezone from the dataengine
-        const now = dataSource.data[zone]["DateTime"];
+        const data = dataSource.data[timeZone];
+        if (data === undefined) {
+            return "";
+        }
+
+        // get the time for the given time zone from the dataengine
+        const now = data["DateTime"];
         // get current UTC time
         const msUTC = now.getTime() + (now.getTimezoneOffset() * 60000);
         // add the dataengine TZ offset to it
-        const dateTime = new Date(msUTC + (dataSource.data[zone]["Offset"] * 1000));
+        const dateTime = new Date(msUTC + (data["Offset"] * 1000));
 
         let formattedTime;
-        if (showSecondsForZone) {
-            formattedTime = Qt.formatTime(dateTime, compactRepresentationItem.timeFormatWithSeconds);
+        if (showSeconds) {
+            formattedTime = Qt.formatTime(dateTime, compactRepresentationItem.item.timeFormatWithSeconds);
         } else {
-            formattedTime = Qt.formatTime(dateTime, compactRepresentationItem.timeFormat);
+            formattedTime = Qt.formatTime(dateTime, compactRepresentationItem.item.timeFormat);
         }
 
         if (dateTime.getDay() !== dataSource.data["Local"]["DateTime"].getDay()) {
-            formattedTime += " (" + compactRepresentationItem.dateFormatter(dateTime) + ")";
+            formattedTime += " (" + compactRepresentationItem.item.dateFormatter(dateTime) + ")";
         }
 
         return formattedTime;
     }
 
-    function nameForZone(zone) {
-        // add the timezone string to the clock
+    function displayStringForTimeZone(timeZone: string): string {
+        const data = dataSource.data[timeZone];
+        if (data === undefined) {
+            return timeZone;
+        }
+
+        // add the time zone string to the clock
         if (Plasmoid.configuration.displayTimezoneAsCode) {
-            return dataSource.data[zone]["Timezone Abbreviation"];
+            return data["Timezone Abbreviation"];
         } else {
-            return TimezonesI18n.i18nCity(dataSource.data[zone]["Timezone"]);
+            return TimeZonesI18n.i18nCity(data["Timezone"]);
         }
     }
 
-    preferredRepresentation: compactRepresentation
-    compactRepresentation: DigitalClock {
-        activeFocusOnTab: true
-        hoverEnabled: true
+    function selectedTimeZonesDeduplicatingExplicitLocalTimeZone():/* [string] */var {
+        const displayStringForLocalTimeZone = displayStringForTimeZone("Local");
+        /*
+         * Don't add this item if it's the same as the local time zone, which
+         * would indicate that the user has deliberately added a dedicated entry
+         * for the city of their normal time zone. This is not an error condition
+         * because the user may have done this on purpose so that their normal
+         * local time zone shows up automatically while they're traveling and
+         * they've switched the current local time zone to something else. But
+         * with this use case, when they're back in their normal local time zone,
+         * the clocks list would show two entries for the same city. To avoid
+         * this, let's suppress the duplicate.
+         */
+        const isLiterallyLocalOrResolvesToSomethingOtherThanLocal = timeZone =>
+            timeZone === "Local" || displayStringForTimeZone(timeZone) !== displayStringForLocalTimeZone;
 
-        Accessible.name: tooltipLoader.item.Accessible.name
-        Accessible.description: tooltipLoader.item.Accessible.description
+        return Plasmoid.configuration.selectedTimeZones
+            .filter(isLiterallyLocalOrResolvesToSomethingOtherThanLocal)
+            .sort((a, b) => dataSource.data[a]["Offset"] - dataSource.data[b]["Offset"]);
     }
+
+    function timeZoneResolvesToLastSelectedTimeZone(timeZone: string): bool {
+        return timeZone === Plasmoid.configuration.lastSelectedTimezone
+            || displayStringForTimeZone(timeZone) === displayStringForTimeZone(Plasmoid.configuration.lastSelectedTimezone);
+    }
+
+    preferredRepresentation: compactRepresentation
+
     fullRepresentation: CalendarView { }
+
+    compactRepresentation: Loader {
+        id: conditionalLoader
+
+        property bool containsMouse: item?.containsMouse ?? false
+        Layout.minimumWidth: item.Layout.minimumWidth
+        Layout.minimumHeight: item.Layout.minimumHeight
+        Layout.preferredWidth: item.Layout.preferredWidth
+        Layout.preferredHeight: item.Layout.preferredHeight
+        Layout.maximumWidth: item.Layout.maximumWidth
+        Layout.maximumHeight: item.Layout.maximumHeight
+
+        sourceComponent: (currentDateTimeInSelectedTimeZone == "Invalid Date") ? noTimezoneComponent : digitalClockComponent
+    }
+
+    Component {
+        id: digitalClockComponent
+        DigitalClock {
+            activeFocusOnTab: true
+            hoverEnabled: true
+
+            Accessible.name: tooltipLoader.item.Accessible.name
+            Accessible.description: tooltipLoader.item.Accessible.description
+        }
+    }
+
+    Component {
+        id: noTimezoneComponent
+        NoTimezoneWarning { }
+    }
 
     toolTipItem: Loader {
         id: tooltipLoader
@@ -102,23 +173,21 @@ PlasmoidItem {
 
     //We need Local to be *always* present, even if not disaplayed as
     //it's used for formatting in ToolTip.dateTimeChanged()
-    property var allTimezones
+    property list<string> allTimeZones
+
     Connections {
         target: Plasmoid.configuration
-        function onSelectedTimeZonesChanged() { root.initTimezones(); }
+        function onSelectedTimeZonesChanged() {
+            root.initTimeZones();
+        }
     }
 
-    Binding {
-        target: root
-        property: "hideOnWindowDeactivate"
-        value: !Plasmoid.configuration.pin
-        restoreMode: Binding.RestoreBinding
-    }
+    hideOnWindowDeactivate: !Plasmoid.configuration.pin
 
     P5Support.DataSource {
         id: dataSource
         engine: "time"
-        connectedSources: allTimezones
+        connectedSources: allTimeZones
         interval: intervalAlignment === P5Support.Types.NoAlignment ? 1000 : 60000
         intervalAlignment: {
             if (Plasmoid.configuration.showSeconds === 2
@@ -147,24 +216,12 @@ PlasmoidItem {
             id: clipboardAction
             text: i18n("Copy to Clipboard")
             icon.name: "edit-copy"
-        },
-        PlasmaCore.Action {
-            text: i18n("Adjust Date and Time…")
-            icon.name: "clock"
-            visible: KAuthorized.authorize("kcm_clock")
-            onTriggered: KCMLauncher.openSystemSettings("kcm_clock")
-        },
-        PlasmaCore.Action {
-            text: i18n("Set Time Format…")
-            icon.name: "gnumeric-format-thousand-separator"
-            visible: KAuthorized.authorizeControlModule("kcm_regionandlang")
-            onTriggered: KCMLauncher.openSystemSettings("kcm_regionandlang")
         }
     ]
 
     Component.onCompleted: {
         ClipboardMenu.setupMenu(clipboardAction);
 
-        root.initTimezones();
+        initTimeZones();
     }
 }

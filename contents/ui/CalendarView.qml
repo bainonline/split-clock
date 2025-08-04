@@ -6,20 +6,21 @@
 
     SPDX-License-Identifier: GPL-2.0-or-later
 */
-import QtQuick 2.4
-import QtQuick.Layouts 1.1
-import QtQml 2.15
 
-import org.kde.kquickcontrolsaddons 2.0 // For kcmshell
-import org.kde.plasma.plasmoid 2.0
-import org.kde.ksvg 1.0 as KSvg
-import org.kde.plasma.workspace.calendar 2.0 as PlasmaCalendar
-import org.kde.plasma.components 3.0 as PlasmaComponents3
-import org.kde.plasma.extras 2.0 as PlasmaExtras
-import org.kde.plasma.private.digitalclock 1.0
-import org.kde.config // KAuthorized
-import org.kde.kcmutils // KCMUtils
-import org.kde.kirigami 2.20 as Kirigami
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import QtQuick.Layouts
+
+import org.kde.plasma.plasmoid
+import org.kde.ksvg as KSvg
+import org.kde.plasma.workspace.calendar as PlasmaCalendar
+import org.kde.plasma.components as PlasmaComponents
+import org.kde.plasma.extras as PlasmaExtras
+import org.kde.plasma.private.digitalclock
+import org.kde.config as KConfig
+import org.kde.kcmutils as KCMUtils
+import org.kde.kirigami as Kirigami
 
 // Top-level layout containing:
 // - Leading column with world clock and agenda view
@@ -47,14 +48,16 @@ PlasmaExtras.Representation {
 
     readonly property int paddings: Kirigami.Units.largeSpacing
     readonly property bool showAgenda: eventPluginsManager.enabledPlugins.length > 0
-    readonly property bool showClocks: Plasmoid.configuration.selectedTimeZones.length > 1
+    readonly property bool showClocks: clocksList.count > 1
 
-    property alias borderWidth: monthView.borderWidth
-    property alias monthView: monthView
+    readonly property alias monthView: monthView
+    // This helps synchronize the header of the agenda and the monthView.
+    // We cannot use Kirigami.SizeGroup here because monthView's header is not in a layout.
+    readonly property double headerHeight: Math.max(agendaHeader.implicitHeight, monthView.viewHeader.implicitHeight)
 
-    property bool debug: false
-
-    Keys.onDownPressed: monthView.Keys.downPressed(event);
+    Keys.onDownPressed: event => {
+        monthView.Keys.downPressed(event);
+    }
 
     Connections {
         target: root
@@ -92,8 +95,9 @@ PlasmaExtras.Representation {
         spacing: 0
 
         PlasmaExtras.PlasmoidHeading {
+            id: agendaHeader
+            Layout.preferredHeight: calendar.headerHeight
             Layout.fillWidth: true
-            Layout.preferredHeight: monthView.viewHeader.height
             leftInset: 0
             rightInset: 0
 
@@ -113,7 +117,7 @@ PlasmaExtras.Representation {
                     textFormat: Text.PlainText
                 }
 
-                PlasmaComponents3.Label {
+                PlasmaComponents.Label {
                     visible: monthView.currentDateAuxilliaryText.length > 0
 
                     Layout.leftMargin: calendar.paddings
@@ -146,7 +150,7 @@ PlasmaExtras.Representation {
                         maximumLineCount: 1
                         elide: Text.ElideRight
                     }
-                    PlasmaComponents3.ToolButton {
+                    PlasmaComponents.ToolButton {
                         id: addEventButton
 
                         visible: agenda.visible && ApplicationIntegration.calendarInstalled
@@ -159,7 +163,7 @@ PlasmaExtras.Representation {
                         KeyNavigation.right: monthView.viewHeader.tabBar
 
                         onClicked: ApplicationIntegration.launchCalendar()
-                        KeyNavigation.tab: calendar.showAgenda && holidaysList.count ? holidaysList : holidaysList.KeyNavigation.down
+                        KeyNavigation.tab: calendar.showAgenda && eventsList.count ? eventsList : eventsList.KeyNavigation.down
                     }
                 }
             }
@@ -174,57 +178,42 @@ PlasmaExtras.Representation {
             Layout.fillHeight: true
             Layout.minimumHeight: Kirigami.Units.gridUnit * 4
 
-            function formatDateWithoutYear(date) {
+            function formatDateWithoutYear(date: date): string {
                 // Unfortunatelly Qt overrides ECMA's Date.toLocaleDateString(),
                 // which is able to return locale-specific date-and-month-only date
                 // formats, with its dumb version that only supports Qt::DateFormat
                 // enum subset. So to get a day-and-month-only date format string we
                 // must resort to this magic and hope there are no locales that use
                 // other separators...
-                var format = Qt.locale().dateFormat(Locale.ShortFormat).replace(/[./ ]*Y{2,4}[./ ]*/i, '');
+                const format = Qt.locale().dateFormat(Locale.ShortFormat).replace(/[./ ]*Y{2,4}[./ ]*/i, '');
                 return Qt.formatDate(date, format);
             }
 
-            function dateEquals(date1, date2) {
-                const values1 = [
-                    date1.getFullYear(),
-                    date1.getMonth(),
-                    date1.getDate()
-                ];
+            function dateEquals(date1: date, date2: date): bool {
+                // Compare two dates without taking time into account
+                return date1.getFullYear() === date2.getFullYear()
+                    && date1.getMonth() === date2.getMonth()
+                    && date1.getDate() === date2.getDate();
+            }
 
-                const values2 = [
-                    date2.getFullYear(),
-                    date2.getMonth(),
-                    date2.getDate()
-                ];
-
-                return values1.every((value, index) => {
-                    return (value === values2[index]);
-                }, false)
+            function updateEventsForCurrentDate() {
+                eventsList.model = monthView.daysModel.eventsForDate(monthView.currentDate);
             }
 
             Connections {
                 target: monthView
 
                 function onCurrentDateChanged() {
-                    // Apparently this is needed because this is a simple QList being
-                    // returned and if the list for the current day has 1 event and the
-                    // user clicks some other date which also has 1 event, QML sees the
-                    // sizes match and does not update the labels with the content.
-                    // Resetting the model to null first clears it and then correct data
-                    // are displayed.
-                    holidaysList.model = null;
-                    holidaysList.model = monthView.daysModel.eventsForDate(monthView.currentDate);
+                    agenda.updateEventsForCurrentDate();
                 }
             }
 
             Connections {
                 target: monthView.daysModel
 
-                function onAgendaUpdated(updatedDate) {
+                function onAgendaUpdated(updatedDate: date) {
                     if (agenda.dateEquals(updatedDate, monthView.currentDate)) {
-                        holidaysList.model = null;
-                        holidaysList.model = monthView.daysModel.eventsForDate(monthView.currentDate);
+                        agenda.updateEventsForCurrentDate();
                     }
                 }
             }
@@ -240,12 +229,12 @@ PlasmaExtras.Representation {
                 text: timeString.length > dateString.length ? timeString : dateString
             }
 
-            PlasmaComponents3.ScrollView {
-                id: holidaysView
+            PlasmaComponents.ScrollView {
+                id: eventsView
                 anchors.fill: parent
 
                 ListView {
-                    id: holidaysList
+                    id: eventsList
 
                     focus: false
                     activeFocusOnTab: true
@@ -253,7 +242,7 @@ PlasmaExtras.Representation {
                     currentIndex: -1
 
                     KeyNavigation.down: switchTimeZoneButton.visible ? switchTimeZoneButton : clocksList
-                    Keys.onRightPressed: switchTimeZoneButton.Keys.rightPressed(event);
+                    Keys.onRightPressed: event => switchTimeZoneButton.Keys.rightPressed(event)
 
                     onCurrentIndexChanged: if (!activeFocus) {
                         currentIndex = -1;
@@ -265,9 +254,13 @@ PlasmaExtras.Representation {
                         currentIndex = -1;
                     }
 
-                    delegate: PlasmaComponents3.ItemDelegate {
+                    delegate: PlasmaComponents.ItemDelegate {
                         id: eventItem
-                        width: holidaysList.width
+
+                        // Crashes if the type is declared as eventData (which is Q_GADGET)
+                        required property /*PlasmaCalendar.eventData*/var modelData
+
+                        width: ListView.view.width
 
                         leftPadding: calendar.paddings
 
@@ -275,7 +268,7 @@ PlasmaExtras.Representation {
                         hoverEnabled: true
                         highlighted: ListView.isCurrentItem
                         Accessible.description: modelData.description
-                        property bool hasTime: {
+                        readonly property bool hasTime: {
                             // Explicitly all-day event
                             if (modelData.isAllDay) {
                                 return false;
@@ -289,19 +282,19 @@ PlasmaExtras.Representation {
 
                             // Non-explicit all-day event
                             const startIsMidnight = modelData.startDateTime.getHours() === 0
-                                            && modelData.startDateTime.getMinutes() === 0;
+                                && modelData.startDateTime.getMinutes() === 0;
 
                             const endIsMidnight = modelData.endDateTime.getHours() === 0
-                                            && modelData.endDateTime.getMinutes() === 0;
+                                && modelData.endDateTime.getMinutes() === 0;
 
                             const sameDay = modelData.startDateTime.getDate() === modelData.endDateTime.getDate()
-                                    && modelData.startDateTime.getDay() === modelData.endDateTime.getDay()
+                                && modelData.startDateTime.getDay() === modelData.endDateTime.getDay();
 
                             return !(startIsMidnight && endIsMidnight && sameDay);
                         }
 
-                        PlasmaComponents3.ToolTip {
-                            text: modelData.description
+                        PlasmaComponents.ToolTip {
+                            text: eventItem.modelData.description
                             visible: text !== "" && eventItem.hovered
                         }
 
@@ -320,50 +313,50 @@ PlasmaExtras.Representation {
                                 Layout.rowSpan: 2
                                 Layout.fillHeight: true
 
-                                color: modelData.eventColor
+                                color: eventItem.modelData.eventColor
                                 width: 5
-                                visible: modelData.eventColor !== ""
+                                visible: eventItem.modelData.eventColor !== ""
                             }
 
-                            PlasmaComponents3.Label {
+                            PlasmaComponents.Label {
                                 id: startTimeLabel
 
-                                readonly property bool startsToday: modelData.startDateTime - monthView.currentDate >= 0
-                                readonly property bool startedYesterdayLessThan12HoursAgo: modelData.startDateTime - monthView.currentDate >= -43200000 //12hrs in ms
+                                readonly property bool startsToday: eventItem.modelData.startDateTime - monthView.currentDate >= 0
+                                readonly property bool startedYesterdayLessThan12HoursAgo: eventItem.modelData.startDateTime - monthView.currentDate >= -43200000 //12hrs in ms
 
                                 Layout.row: 0
                                 Layout.column: 1
                                 Layout.minimumWidth: dateLabelMetrics.width
 
                                 text: startsToday || startedYesterdayLessThan12HoursAgo
-                                        ? Qt.formatTime(modelData.startDateTime)
-                                        : agenda.formatDateWithoutYear(modelData.startDateTime)
+                                    ? Qt.formatTime(eventItem.modelData.startDateTime)
+                                    : agenda.formatDateWithoutYear(eventItem.modelData.startDateTime)
                                 textFormat: Text.PlainText
                                 horizontalAlignment: Qt.AlignRight
                                 visible: eventItem.hasTime
                             }
 
-                            PlasmaComponents3.Label {
+                            PlasmaComponents.Label {
                                 id: endTimeLabel
 
-                                readonly property bool endsToday: modelData.endDateTime - monthView.currentDate <= 86400000 // 24hrs in ms
-                                readonly property bool endsTomorrowInLessThan12Hours: modelData.endDateTime - monthView.currentDate <= 86400000 + 43200000 // 36hrs in ms
+                                readonly property bool endsToday: eventItem.modelData.endDateTime - monthView.currentDate <= 86400000 // 24hrs in ms
+                                readonly property bool endsTomorrowInLessThan12Hours: eventItem.modelData.endDateTime - monthView.currentDate <= 86400000 + 43200000 // 36hrs in ms
 
                                 Layout.row: 1
                                 Layout.column: 1
                                 Layout.minimumWidth: dateLabelMetrics.width
 
                                 text: endsToday || endsTomorrowInLessThan12Hours
-                                        ? Qt.formatTime(modelData.endDateTime)
-                                        : agenda.formatDateWithoutYear(modelData.endDateTime)
+                                    ? Qt.formatTime(eventItem.modelData.endDateTime)
+                                    : agenda.formatDateWithoutYear(eventItem.modelData.endDateTime)
                                 textFormat: Text.PlainText
                                 horizontalAlignment: Qt.AlignRight
-                                opacity: 0.7
+                                opacity: 0.75
 
                                 visible: eventItem.hasTime
                             }
 
-                            PlasmaComponents3.Label {
+                            PlasmaComponents.Label {
                                 id: eventTitle
 
                                 Layout.row: 0
@@ -371,7 +364,7 @@ PlasmaExtras.Representation {
                                 Layout.fillWidth: true
 
                                 elide: Text.ElideRight
-                                text: modelData.title
+                                text: eventItem.modelData.title
                                 textFormat: Text.PlainText
                                 verticalAlignment: Text.AlignVCenter
                                 maximumLineCount: 2
@@ -383,14 +376,15 @@ PlasmaExtras.Representation {
             }
 
             PlasmaExtras.PlaceholderMessage {
-                anchors.centerIn: holidaysView
-                width: holidaysView.width - (Kirigami.Units.gridUnit * 8)
+                anchors.centerIn: eventsView
+                width: eventsView.width - (Kirigami.Units.gridUnit * 8)
 
-                visible: holidaysList.count == 0
+                visible: eventsList.count === 0
 
                 iconName: "checkmark"
-                text: monthView.isToday(monthView.currentDate) ? i18n("No events for today")
-                                                               : i18n("No events for this day");
+                text: monthView.isToday(monthView.currentDate)
+                    ? i18n("No events for today")
+                    : i18n("No events for this day");
             }
         }
 
@@ -407,7 +401,7 @@ PlasmaExtras.Representation {
 
         // Clocks stuff
         // ------------
-        // Header text + button to change time & timezone
+        // Header text + button to change time & time zone
         PlasmaExtras.PlasmoidHeading {
             visible: worldClocks.visible
 
@@ -436,21 +430,24 @@ PlasmaExtras.Representation {
                     Accessible.ignored: true
                 }
 
-                PlasmaComponents3.ToolButton {
+                PlasmaComponents.ToolButton {
                     id: switchTimeZoneButton
 
-                    visible: KAuthorized.authorizeControlModule("kcm_clock.desktop")
+                    visible: KConfig.KAuthorized.authorizeControlModule("kcm_clock.desktop")
                     text: i18n("Switch…")
-                    Accessible.name: i18n("Switch to another timezone")
                     icon.name: "preferences-system-time"
 
-                    Accessible.description: i18n("Switch to another timezone")
+                    Accessible.name: i18n("Switch to another time zone")
+                    Accessible.description: i18n("Switch to another time zone")
+
                     KeyNavigation.down: clocksList
-                    Keys.onRightPressed: monthView.Keys.downPressed(event)
+                    Keys.onRightPressed: event => {
+                        monthView.Keys.downPressed(event);
+                    }
 
-                    onClicked: KCMLauncher.openSystemSettings("kcm_clock")
+                    onClicked: KCMUtils.KCMLauncher.openSystemSettings("kcm_clock")
 
-                    PlasmaComponents3.ToolTip {
+                    PlasmaComponents.ToolTip {
                         text: parent.Accessible.description
                     }
                 }
@@ -458,7 +455,7 @@ PlasmaExtras.Representation {
         }
 
         // Clocks view itself
-        PlasmaComponents3.ScrollView {
+        PlasmaComponents.ScrollView {
             id: worldClocks
             visible: calendar.showClocks
 
@@ -479,47 +476,33 @@ PlasmaExtras.Representation {
                     currentIndex = -1;
                 }
 
-                Keys.onRightPressed: switchTimeZoneButton.Keys.rightPressed(event);
+                Keys.onRightPressed: event => {
+                    switchTimeZoneButton.Keys.rightPressed(event);
+                }
 
                 // Can't use KeyNavigation.tab since the focus won't go to config button, instead it will be redirected to somewhere else because of
                 // some existing code. Since now the header was in this file and this was not a problem. Now the header is also implicitly
                 // inside the monthViewWrapper.
-                Keys.onTabPressed: {
+                Keys.onTabPressed: event => {
                     monthView.viewHeader.configureButton.forceActiveFocus(Qt.BacktabFocusReason);
                 }
 
-                model: {
-                    let timezones = [];
-                    for (let i = 0; i < Plasmoid.configuration.selectedTimeZones.length; i++) {
-                        let thisTzData = Plasmoid.configuration.selectedTimeZones[i];
+                model: root.selectedTimeZonesDeduplicatingExplicitLocalTimeZone()
 
-                        /* Don't add this item if it's the same as the local time zone, which
-                         * would indicate that the user has deliberately added a dedicated entry
-                         * for the city of their normal time zone. This is not an error condition
-                         * because the user may have done this on purpose so that their normal
-                         * local time zone shows up automatically while they're traveling and
-                         * they've switched the current local time zone to something else. But
-                         * with this use case, when they're back in their normal local time zone,
-                         * the clocks list would show two entries for the same city. To avoid
-                         * this, let's suppress the duplicate.
-                         */
-                        if (!(thisTzData !== "Local" && root.nameForZone(thisTzData) === root.nameForZone("Local"))) {
-                            timezones.push(Plasmoid.configuration.selectedTimeZones[i]);
-                        }
-                    }
-                    return timezones;
-                }
-
-                delegate: PlasmaComponents3.ItemDelegate {
+                delegate: PlasmaComponents.ItemDelegate {
                     id: listItem
-                    readonly property bool isCurrentTimeZone: modelData === Plasmoid.configuration.lastSelectedTimezone
+
+                    required property string modelData
+
+                    readonly property bool isCurrentTimeZone: root.timeZoneResolvesToLastSelectedTimeZone(modelData)
+
                     width: ListView.view.width - ListView.view.leftMargin - ListView.view.rightMargin
 
                     leftPadding: calendar.paddings
                     rightPadding: calendar.paddings
 
                     highlighted: ListView.isCurrentItem
-                    Accessible.name: root.nameForZone(modelData)
+                    Accessible.name: root.displayStringForTimeZone(modelData)
                     Accessible.description: root.timeForZone(modelData, Plasmoid.configuration.showSeconds === 2)
 
                     // Only highlight with keyboard
@@ -527,18 +510,20 @@ PlasmaExtras.Representation {
                     hoverEnabled: false
 
                     contentItem: RowLayout {
-                        PlasmaComponents3.Label {
+                        spacing: Kirigami.Units.smallSpacing
+
+                        PlasmaComponents.Label {
                             Layout.fillWidth: true
-                            text: root.nameForZone(modelData)
+                            text: root.displayStringForTimeZone(listItem.modelData)
                             textFormat: Text.PlainText
                             font.weight: listItem.isCurrentTimeZone ? Font.Bold : Font.Normal
                             maximumLineCount: 1
                             elide: Text.ElideRight
                         }
 
-                        PlasmaComponents3.Label {
+                        PlasmaComponents.Label {
                             horizontalAlignment: Qt.AlignRight
-                            text: root.timeForZone(modelData, Plasmoid.configuration.showSeconds === 2)
+                            text: root.timeForZone(listItem.modelData, Plasmoid.configuration.showSeconds === 2)
                             textFormat: Text.PlainText
                             font.weight: listItem.isCurrentTimeZone ? Font.Bold : Font.Normal
                             elide: Text.ElideRight
@@ -560,7 +545,7 @@ PlasmaExtras.Representation {
             right: monthViewWrapper.left
             bottom: parent.bottom
             // Stretch all the way to the top of a dialog. This magic comes
-            // from PlasmaCore.Dialog::margins and CompactApplet containment.
+            // from PlasmaCore.PlasmaWindow::topPadding and CompactApplet containment.
             topMargin: calendar.parent ? -calendar.parent.y : 0
         }
 
@@ -591,6 +576,7 @@ PlasmaExtras.Representation {
 
         PlasmaCalendar.MonthView {
             id: monthView
+            viewHeader.height: calendar.headerHeight
 
             anchors {
                 fill: parent
@@ -602,7 +588,7 @@ PlasmaExtras.Representation {
             borderOpacity: 0.25
 
             eventPluginsManager: eventPluginsManager
-            today: root.tzDate
+            today: root.currentDateTimeInSelectedTimeZone
             firstDayOfWeek: Plasmoid.configuration.firstDayOfWeek > -1
                 ? Plasmoid.configuration.firstDayOfWeek
                 : Qt.locale().firstDayOfWeek
@@ -614,7 +600,9 @@ PlasmaExtras.Representation {
 
             KeyNavigation.left: KeyNavigation.tab
             KeyNavigation.tab: addEventButton.visible ? addEventButton : addEventButton.KeyNavigation.down
-            Keys.onUpPressed: viewHeader.tabBar.currentItem.forceActiveFocus(Qt.BacktabFocusReason);
+            Keys.onUpPressed: event => {
+                viewHeader.tabBar.currentItem.forceActiveFocus(Qt.BacktabFocusReason);
+            }
         }
     }
 }
